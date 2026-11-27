@@ -52,38 +52,21 @@ internal sealed unsafe class MainWindow : Window
 
     private void DrawSettings()
     {
-        if (!ImGui.CollapsingHeader("設定")) return;
-
+        ImGui.Separator();
         var changed = false;
 
-        ImGui.SetNextItemWidth(120);
+        ImGui.SetNextItemWidth(100);
         changed |= ImGui.InputInt("執行次數", ref config.MaxRuns);
         config.MaxRuns = Math.Max(0, config.MaxRuns);
-        ImGui.SameLine();
-        ImGui.TextColored(ImGuiColors.DalamudGrey, "0 = 直到受理限額或交貨道具用完");
+        HelpMarker("0 = 直到受理限額或交貨道具用完");
 
-        ImGui.SetNextItemWidth(240);
-        changed |= ImGui.SliderInt("對話框等待 (ms)", ref config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
-        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調低；和它們搶著點而出錯時調高。\n交貨視窗（Request）不論這裡設多少，至少等 1000 ms。");
-
-        ImGui.SetNextItemWidth(240);
-        changed |= ImGui.SliderInt("重試間隔 (ms)", ref config.RetryMs, Configuration.MinRetryMs, Configuration.MaxRetryMs);
-        HelpMarker($"同一個操作沒有生效時，隔這麼久再試一次；第一次操作不等待。\n與 NPC 互動的重試至少間隔 {Configuration.MinInteractRetryMs} ms。");
-
-        using (ImRaii.Disabled(runner.IsRunning))
-        {
-            changed |= ImGui.Checkbox("執行期間暫停 YesAlready 和 TextAdvance", ref config.PauseOtherPlugins);
-        }
-        HelpMarker("開始時暫停這兩個 plugin，停止時恢復，所有對話框改由 AutoLeve 自己處理，可以把「對話框等待」調到 0。\n沒有安裝的 plugin 不受影響。執行中無法切換。");
-
-        if (ImGui.Button("恢復預設速度"))
-        {
-            config.SettleMs = Configuration.DefaultSettleMs;
-            config.RetryMs = Configuration.DefaultRetryMs;
-            changed = true;
-        }
+        ImGui.SameLine(0, 24);
+        ImGui.SetNextItemWidth(160);
+        changed |= ImGui.SliderInt("動作等待 (ms)", ref config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
+        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。\nTextAdvance 開著自動交貨時，交貨視窗至少等 1000 ms。");
 
         if (changed) config.Save();
+        ImGui.Separator();
     }
 
     private static void HelpMarker(string text)

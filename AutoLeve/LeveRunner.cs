@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
 using ECommons;
 using ECommons.Automation;
@@ -32,13 +33,20 @@ internal sealed unsafe class LeveRunner : IDisposable
     private const int ContextIconMenuHandOver = 1021003;
 
     private readonly Configuration config;
-    private readonly OtherPluginPause otherPlugins = new();
     private readonly TaskManager tasks = new(new TaskManagerConfiguration(timeLimitMS: 30_000, abortOnTimeout: true, showDebug: false));
 
     private LeveEntry? leve;
     private string? abortReason;
     private readonly Dictionary<string, long> firstSeen = [];
     private ulong requestReadyFrame;
+    private bool textAdvanceFillsRequests;
+    private string? lastTalkText;
+
+    // Time before AutoLeve repeats an action that did not take; a new dialog or step is answered at once.
+    private const int RetryMs = 500;
+
+    // Interacting with an NPC again too soon can restart its event.
+    private const int InteractRetryMs = 1000;
 
     // TextAdvance waits this many frames after the Request window is ready before it hands over (ExecRequestComplete).
     private const ulong RequestHandOverFrames = 4;
@@ -68,7 +76,6 @@ internal sealed unsafe class LeveRunner : IDisposable
     {
         Svc.Framework.Update -= OnUpdate;
         tasks.Dispose();
-        otherPlugins.Dispose();
     }
 
     /// <summary>Why a run cannot start now, or null when it can.</summary>
@@ -96,7 +103,6 @@ internal sealed unsafe class LeveRunner : IDisposable
         Completed = 0;
         requestSlot = 0;
         abortReason = null;
-        if (config.PauseOtherPlugins) otherPlugins.Pause();
         running = true;
         EnqueueRound();
     }
@@ -106,7 +112,6 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (!running) return;
         running = false;
         tasks.Abort();
-        otherPlugins.Resume();
         Status = reason;
         Notify(reason);
     }
@@ -281,10 +286,21 @@ internal sealed unsafe class LeveRunner : IDisposable
 
     private void HandleDialogs()
     {
-        if (IsReady<AddonTalk>("Talk", out var talk) && Settled("Talk") && EzThrottler.Throttle("AutoLeve.Talk", RetryMs))
+        if (IsReady<AddonTalk>("Talk", out var talk) && Settled("Talk"))
         {
-            Log("Talk: click");
-            new AddonMaster.Talk(talk).Click();
+            // The Talk window stays open across pages: a new page is clicked at once, the same page only on retry.
+            var text = TalkText(talk);
+            if (text != lastTalkText || EzThrottler.Check("AutoLeve.Talk"))
+            {
+                Log(text == lastTalkText ? "Talk: click again" : "Talk: click");
+                lastTalkText = text;
+                EzThrottler.Throttle("AutoLeve.Talk", RetryMs, true);
+                new AddonMaster.Talk(talk).Click();
+            }
+        }
+        else
+        {
+            lastTalkText = null;
         }
 
         if (IsReady<AddonSelectYesno>("SelectYesno", out var yesno) && Settled("SelectYesno") && EzThrottler.Throttle("AutoLeve.Yesno", RetryMs))
@@ -311,16 +327,15 @@ internal sealed unsafe class LeveRunner : IDisposable
             requestSlot = 0;
             return;
         }
-        // With the other plugins paused nobody else fills the window, so the floor is not needed.
-        if (!Settled("Request", otherPlugins.IsPaused ? 0 : MinRequestSettleMs)) return;
+        // Only when TextAdvance fills or hands over requests itself does the window wait for it.
+        if (!Settled("Request", textAdvanceFillsRequests ? MinRequestSettleMs : 0)) return;
 
         var master = new AddonMaster.Request(request);
         var filledByUs = requestSlot >= request->EntryCount;
         // Right after the window opens its hand-over button can still read as enabled; pressing it then cancels the
-        // hand-over. Wait a few frames, and while the other plugins are paused only press it once AutoLeve has filled
-        // every slot itself.
+        // hand-over. Wait a few frames, and unless TextAdvance fills the slots, only press it once AutoLeve has.
         var framesOpen = Svc.PluginInterface.UiBuilder.FrameCount - requestReadyFrame;
-        if (master.IsHandOverEnabled && framesOpen >= RequestHandOverFrames && (filledByUs || !otherPlugins.IsPaused))
+        if (master.IsHandOverEnabled && framesOpen >= RequestHandOverFrames && (filledByUs || textAdvanceFillsRequests))
         {
             if (EzThrottler.Throttle("AutoLeve.HandOver", RetryMs))
             {
@@ -330,15 +345,16 @@ internal sealed unsafe class LeveRunner : IDisposable
             return;
         }
 
-        if (filledByUs || !EzThrottler.Throttle("AutoLeve.RequestSlot", RetryMs)) return;
+        if (filledByUs) return;
 
+        // Picking the item is a new step, so it goes as soon as the menu is up; only reopening the slot waits.
         if (IsReady<AtkUnitBase>("ContextIconMenu", out var context))
         {
             Log($"Request: pick the item for slot {requestSlot}");
             Callback.Fire(context, false, 0, 0, ContextIconMenuHandOver, 0, 0);
             requestSlot++;
         }
-        else
+        else if (EzThrottler.Throttle("AutoLeve.RequestSlot", RetryMs))
         {
             Log($"Request: open slot {requestSlot} ({framesOpen} frames open)");
             Callback.Fire(&request->AtkUnitBase, false, 2, requestSlot, 0, 0);
@@ -403,7 +419,11 @@ internal sealed unsafe class LeveRunner : IDisposable
             if (!IsReady<AtkUnitBase>(name, out _))
                 firstSeen.Remove(name);
             else if (firstSeen.TryAdd(name, now) && name == "Request")
+            {
                 requestReadyFrame = Svc.PluginInterface.UiBuilder.FrameCount;
+                textAdvanceFillsRequests = TextAdvanceFillsRequests();
+                Log($"Request: opened, TextAdvance handles requests: {textAdvanceFillsRequests}");
+            }
         }
     }
 
@@ -412,9 +432,28 @@ internal sealed unsafe class LeveRunner : IDisposable
         => firstSeen.TryGetValue(addon, out var since)
            && Environment.TickCount64 - since >= Math.Max(minimumMs, Math.Clamp(config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs));
 
-    private int RetryMs => Math.Clamp(config.RetryMs, Configuration.MinRetryMs, Configuration.MaxRetryMs);
+    /// <summary>
+    /// Whether TextAdvance will fill or hand over this Request window, read from its own IPC
+    /// (<c>Services/IPCProvider.cs</c>); its executors run only while it is enabled.
+    /// </summary>
+    private static bool TextAdvanceFillsRequests()
+    {
+        try
+        {
+            var ipc = Svc.PluginInterface;
+            return ipc.GetIpcSubscriber<bool>("TextAdvance.IsEnabled").InvokeFunc()
+                   && (ipc.GetIpcSubscriber<bool>("TextAdvance.GetEnableRequestFill").InvokeFunc()
+                       || ipc.GetIpcSubscriber<bool>("TextAdvance.GetEnableRequestHandin").InvokeFunc());
+        }
+        catch (IpcNotReadyError)
+        {
+            return false; // TextAdvance is not installed or not loaded.
+        }
+    }
 
-    private int InteractRetryMs => Math.Max(RetryMs, Configuration.MinInteractRetryMs);
+    /// <summary>The text on the current Talk page, used to tell a new page from one AutoLeve already clicked.</summary>
+    private static string TalkText(AddonTalk* talk)
+        => $"{talk->AtkTextNode220->NodeText}\n{talk->AtkTextNode228->NodeText}";
 
     private bool IsAccepted() => leve != null && QuestManager.Instance()->GetLeveQuestById((ushort)leve.RowId) != null;
 
