@@ -47,8 +47,8 @@ internal sealed unsafe class MainWindow : Window
         DrawControls();
     }
 
-    // Rows below the leve list: three settings, the reset button, two separators and the start row.
-    private const float RowsBelowList = 7.5f;
+    // Rows below the leve list: three settings, the pause checkbox, the reset button, two separators and the start row.
+    private const float RowsBelowList = 8.5f;
 
     private void DrawSettings()
     {
@@ -67,6 +67,12 @@ internal sealed unsafe class MainWindow : Window
         ImGui.SetNextItemWidth(240);
         changed |= ImGui.SliderInt("重試間隔 (ms)", ref config.RetryMs, Configuration.MinRetryMs, Configuration.MaxRetryMs);
         HelpMarker($"同一個操作沒有生效時，隔這麼久再試一次；第一次操作不等待。\n與 NPC 互動的重試至少間隔 {Configuration.MinInteractRetryMs} ms。");
+
+        using (ImRaii.Disabled(runner.IsRunning))
+        {
+            changed |= ImGui.Checkbox("執行期間暫停 YesAlready 和 TextAdvance", ref config.PauseOtherPlugins);
+        }
+        HelpMarker("開始時暫停這兩個 plugin，停止時恢復，所有對話框改由 AutoLeve 自己處理，可以把「對話框等待」調到 0。\n沒有安裝的 plugin 不受影響。執行中無法切換。");
 
         if (ImGui.Button("恢復預設速度"))
         {

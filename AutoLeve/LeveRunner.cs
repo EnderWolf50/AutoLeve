@@ -32,6 +32,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     private const int ContextIconMenuHandOver = 1021003;
 
     private readonly Configuration config;
+    private readonly OtherPluginPause otherPlugins = new();
     private readonly TaskManager tasks = new(new TaskManagerConfiguration(timeLimitMS: 30_000, abortOnTimeout: true, showDebug: false));
 
     private LeveEntry? leve;
@@ -63,6 +64,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     {
         Svc.Framework.Update -= OnUpdate;
         tasks.Dispose();
+        otherPlugins.Dispose();
     }
 
     /// <summary>Why a run cannot start now, or null when it can.</summary>
@@ -90,6 +92,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         Completed = 0;
         requestSlot = 0;
         abortReason = null;
+        if (config.PauseOtherPlugins) otherPlugins.Pause();
         running = true;
         EnqueueRound();
     }
@@ -99,6 +102,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (!running) return;
         running = false;
         tasks.Abort();
+        otherPlugins.Resume();
         Status = reason;
         Notify(reason);
     }
@@ -278,7 +282,8 @@ internal sealed unsafe class LeveRunner : IDisposable
             requestSlot = 0;
             return;
         }
-        if (!Settled("Request", MinRequestSettleMs)) return;
+        // With the other plugins paused nobody else fills the window, so the floor is not needed.
+        if (!Settled("Request", otherPlugins.IsPaused ? 0 : MinRequestSettleMs)) return;
 
         var master = new AddonMaster.Request(request);
         if (master.IsHandOverEnabled)

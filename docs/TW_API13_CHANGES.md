@@ -16,6 +16,7 @@ Differences from the 2024 module, which ran inside Daily Routines on API 9/10:
 - `AutoLeve/LeveRunner.cs`: coexists with plugins that answer the same dialogs. Each dialog handler waits until the dialog has been ready for 600 ms, so YesAlready or TextAdvance answer first and AutoLeve only fills in. The levemete steps also accept being moved past: the GuildLeve window or an accepted leve ends the talk and genre steps. If the GuildLeve window reopens more than 3 times while leaving, the run stops and names the menu auto-select rule as the likely cause.
 - `AutoLeve/Configuration.cs`, `AutoLeve/MainWindow.cs`, `AutoLeve/LeveRunner.cs`: user settings for the run count (`MaxRuns`, 0 = until allowances or items run out), the dialog settle time (`SettleMs`, default 300 ms) and the retry interval of every click (`RetryMs`, default 500 ms; NPC interactions retry no sooner than 1000 ms). The levemete and client interactions use separate throttles: in 0.1.0.1 they shared one with fixed 2000/3000 ms intervals, which set the pace of each round (about 5 s in the 2026-11-27 log, each NPC greeting exactly 2 s or 3 s after the previous interaction).
 - `AutoLeve/LeveRunner.cs`: two guards from a 2026-11-27 run with the settle time at 0 ms. AutoLeve and TextAdvance then filled the Request window in the same frame, the window closed, and the client answered 「你怎麼了？做好的東西忘記拿了？我看你那沒有委託的物品啊……」 about 0.2 s after 「你拿來委託的物品了嗎？」; AutoLeve talked to the client again every second. Now the Request handler waits at least 1000 ms whatever the setting, and a round stops after 3 client talks that end without the hand-in.
+- `AutoLeve/OtherPluginPause.cs`, `AutoLeve/LeveRunner.cs`: the opt-in setting `PauseOtherPlugins` adds `AutoLeve` to the shared data sets `YesAlready.StopRequests` and `TextAdvance.StopRequests` for the length of a run and removes it on Stop or unload. YesAlready skips all automation while its set is non-empty (`YesAlready.cs`, `Active => C.Enabled && !Service.BlockListHandler.Locked`), and so does TextAdvance (`TextAdvance.cs`, `if (!this.Locked)` around every executor), both read from their upstream `main`. The Taiwan builds installed from `cycleapple/DalamudPlugins-TW-API13-Extended` (YesAlready 0.0.0.1, TextAdvance 3.2.4.8) contain both tag strings. With the other plugins paused, the Request window skips its 1000 ms floor.
 - `AutoLeve/MainWindow.cs`: the window opens at 560×520 the first time and can be resized down to 320×240.
 - `AutoLeve/LeveData.cs`: the leve list keeps the 2024 filter (issued in the current territory's `PlaceName`, `ClassJobCategory` 9–16 or 19) and adds the hand-in item, count and owned count from `CraftLeve`. The fieldcraft/tradecraft choice reads `Addon` 595/596, as in 2024.
 
@@ -39,7 +40,7 @@ dotnet restore AutoLeve/AutoLeve.csproj "-p:DalamudLibPath=${DALAMUD_HOME}\\"
 dotnet build AutoLeve/AutoLeve.csproj -c Release --no-restore "-p:DalamudLibPath=${DALAMUD_HOME}\\"
 ```
 
-Last verified 2026-11-27: 0 warnings, `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.1.2.
+Last verified 2026-11-27: 0 warnings, `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.2.0.
 
 ## Runtime verification
 
@@ -53,6 +54,7 @@ Confirmed in game on 2026-11-27 with 0.1.0.0:
 
 Pending:
 
+- With `PauseOtherPlugins` on, YesAlready and TextAdvance stay idle during a run and resume after Stop, and AutoLeve's own Talk, Request fill (`ContextIconMenu` callback), hand-over and JournalResult handling complete a round without them.
 - `QuestManager.NumLeveAllowances` matches the in-game allowance count.
 - The `AgentLeveQuest` event `(3, leveId)` accepts the selected leve from the GuildLeve window.
 - The `ContextIconMenu` callback fills the Request slot, and the hand-over completes.

@@ -19,7 +19,9 @@
 - **對話框等待**（預設 300 ms，0–2000）：對話框出現後等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 這類 plugin 先處理。沒裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。交貨視窗（Request）不論設定多少，至少等 1000 ms，因為兩個 plugin 同時填道具會讓視窗被關掉。
 - **重試間隔**（預設 500 ms，100–3000）：同一個操作沒生效時，隔多久再試一次。第一次操作不等待；與 NPC 互動的重試至少間隔 1000 ms。
 
-兩個設定在執行中也能調整，立即生效。
+- **執行期間暫停 YesAlready 和 TextAdvance**（預設關閉）：開始時讓這兩個 plugin 暫停，停止或卸載 AutoLeve 時恢復，所有對話框改由 AutoLeve 處理，這時「對話框等待」可以調到 0。用的是兩者提供給其他 plugin 的暫停機制（`YesAlready.StopRequests`、`TextAdvance.StopRequests`），不會改動它們的設定。
+
+兩個時間設定在執行中也能調整，立即生效；暫停選項只能在開始前切換。
 
 ## 來源與授權
 

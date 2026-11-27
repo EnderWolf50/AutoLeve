@@ -32,6 +32,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Minimum time between two attempts at the same click; the first attempt is immediate.</summary>
     public int RetryMs = DefaultRetryMs;
 
+    /// <summary>Pause YesAlready and TextAdvance for the length of a run, so AutoLeve answers every dialog itself.</summary>
+    public bool PauseOtherPlugins;
+
     public const int DefaultSettleMs = 300;
     public const int DefaultRetryMs = 500;
     public const int MinSettleMs = 0, MaxSettleMs = 2000;
