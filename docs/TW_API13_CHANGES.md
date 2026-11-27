@@ -43,6 +43,8 @@ dotnet build AutoLeve/AutoLeve.csproj -c Release --no-restore "-p:DalamudLibPath
 
 Last verified 2026-11-27: 0 warnings, `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.3.0.
 
+Published 2026-11-27 as release `api13-v0.1.3.0` on `EnderWolf50/AutoLeve` (asset `latest.zip`, SHA-256 `9850d37c6407bc16106bcdd00fa93d4a53e332ef0e15ae3310455dd105b0b3d2`) and listed in the home repo's `repo.json`. A later release needs a higher `AssemblyVersion` in `AutoLeve/AutoLeve.csproj`.
+
 ## Runtime verification
 
 Confirmed in game on 2026-11-27 with 0.1.0.0:
