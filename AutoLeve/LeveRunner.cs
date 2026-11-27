@@ -1,0 +1,347 @@
+using System;
+using System.Linq;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Plugin.Services;
+using ECommons;
+using ECommons.Automation;
+using ECommons.Automation.NeoTaskManager;
+using ECommons.DalamudServices;
+using ECommons.Throttlers;
+using ECommons.UIHelpers.AddonMasterImplementations;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+
+namespace AutoLeve;
+
+/// <summary>
+/// Repeats one leve: accept at the levemete, hand over at the client, complete, until allowances or items run out.
+/// The task queue drives the steps; <see cref="HandleDialogs"/> answers the client-side dialogs while a run is active.
+/// </summary>
+internal sealed unsafe class LeveRunner : IDisposable
+{
+    private const int MaxAcceptedLeves = 16;
+
+    // ContextIconMenu callback that picks the first offered item for a Request slot.
+    private const int ContextIconMenuHandOver = 1021003;
+
+    private readonly Configuration config;
+    private readonly TaskManager tasks = new(new TaskManagerConfiguration(timeLimitMS: 30_000, abortOnTimeout: true, showDebug: false));
+
+    private LeveEntry? leve;
+    private string? abortReason;
+    private int requestSlot;
+    private bool running;
+
+    public string Status { get; private set; } = "待命";
+    public int Completed { get; private set; }
+    public bool IsRunning => running;
+
+    public LeveRunner(Configuration config)
+    {
+        this.config = config;
+        Svc.Framework.Update += OnUpdate;
+    }
+
+    public void Dispose()
+    {
+        Svc.Framework.Update -= OnUpdate;
+        tasks.Dispose();
+    }
+
+    /// <summary>Why a run cannot start now, or null when it can.</summary>
+    public string? StartBlocker()
+    {
+        if (running) return "正在執行中";
+        if (config.Levemete == null) return "未選擇理符發行人";
+        if (config.Client == null) return "未選擇理符委託人";
+        if (config.Levemete.GameObjectId == config.Client.GameObjectId) return "理符發行人和委託人重複";
+        if (config.LeveId == 0 || LeveData.Get(config.LeveId) == null) return "未選擇待提交理符";
+        if (FindNpc(config.Levemete) == null) return "附近找不到理符發行人";
+        if (FindNpc(config.Client) == null) return "附近找不到理符委託人";
+        return null;
+    }
+
+    public void Start()
+    {
+        if (StartBlocker() is { } blocker)
+        {
+            Notify(blocker);
+            return;
+        }
+
+        leve = LeveData.Get(config.LeveId);
+        Completed = 0;
+        requestSlot = 0;
+        abortReason = null;
+        running = true;
+        EnqueueRound();
+    }
+
+    public void Stop(string reason)
+    {
+        if (!running) return;
+        running = false;
+        tasks.Abort();
+        Status = reason;
+        Notify(reason);
+    }
+
+    private void OnUpdate(IFramework framework)
+    {
+        if (!running) return;
+
+        // The queue empties itself on a timeout or an aborting task; end the run with it.
+        if (!tasks.IsBusy)
+        {
+            Stop(abortReason ?? $"逾時，停在「{Status}」");
+            return;
+        }
+
+        HandleDialogs();
+    }
+
+    private void EnqueueRound()
+    {
+        if (!running || leve == null) return;
+
+        var accepted = IsAccepted();
+        if (!accepted && QuestManager.Instance()->NumLeveAllowances == 0)
+        {
+            Stop($"受理限額已用完，共完成 {Completed} 次");
+            return;
+        }
+
+        if (LeveData.OwnedCount(leve.ItemId) < leve.ItemCount)
+        {
+            Stop($"{leve.ItemName} 不足 {leve.ItemCount} 個，共完成 {Completed} 次");
+            return;
+        }
+
+        if (!accepted)
+        {
+            tasks.Enqueue(InteractWithLevemete, "InteractWithLevemete");
+            tasks.Enqueue(SelectLeveGenre, "SelectLeveGenre");
+            tasks.Enqueue(AcceptLeve, "AcceptLeve");
+            tasks.Enqueue(LeaveLevemete, "LeaveLevemete");
+        }
+
+        tasks.Enqueue(DeliverToClient, "DeliverToClient", new TaskManagerConfiguration(timeLimitMS: 60_000));
+        tasks.Enqueue(() =>
+        {
+            Completed++;
+            EnqueueRound();
+        }, "NextRound");
+    }
+
+    // ---- Levemete side -------------------------------------------------------------------------
+
+    private bool? InteractWithLevemete()
+    {
+        Status = "與理符發行人交談";
+        if (IsReady<AddonSelectString>("SelectString", out _)) return true;
+        if (GenericHelpers.IsOccupied()) return false;
+
+        if (FindNpc(config.Levemete!) is not { } mete)
+            return Abort("附近找不到理符發行人");
+
+        if (EzThrottler.Throttle("AutoLeve.Interact", 2000)) Interact(mete);
+        return false;
+    }
+
+    private bool? SelectLeveGenre()
+    {
+        Status = "選擇理符類別";
+        if (IsReady<AtkUnitBase>("GuildLeve", out _)) return true;
+        if (!IsReady<AddonSelectString>("SelectString", out var menu)) return false;
+
+        var genre = LeveData.AddonText(leve!.IsFisher ? LeveData.AddonFieldcraft : LeveData.AddonTradecraft);
+        if (genre.Length == 0) return Abort("讀不到理符類別的選項文字");
+        var entries = new AddonMaster.SelectString(menu).Entries;
+        var index = Array.FindIndex(entries, e => e.Text.Contains(genre, StringComparison.Ordinal));
+        if (index < 0) return Abort($"發行人選單裡沒有「{genre}」");
+
+        if (EzThrottler.Throttle("AutoLeve.Genre", 1000)) entries[index].Select();
+        return false;
+    }
+
+    private bool? AcceptLeve()
+    {
+        Status = "接取理符";
+        if (IsAccepted()) return true;
+        if (!IsReady<AtkUnitBase>("GuildLeve", out _)) return false;
+        if (QuestManager.Instance()->NumAcceptedLeveQuests >= MaxAcceptedLeves)
+            return Abort($"已接取 {MaxAcceptedLeves} 個理符，請先完成或放棄一些");
+
+        if (EzThrottler.Throttle("AutoLeve.Accept", 1000))
+            SendLeveQuestEvent(3, leve!.RowId);
+        return false;
+    }
+
+    private bool? LeaveLevemete()
+    {
+        Status = "離開理符發行人";
+        if (IsReady<AtkUnitBase>("GuildLeve", out var guildLeve))
+        {
+            if (EzThrottler.Throttle("AutoLeve.CloseGuildLeve", 1000))
+            {
+                guildLeve->FireCloseCallback();
+                guildLeve->Close(true);
+            }
+            return false;
+        }
+
+        if (IsReady<AddonSelectString>("SelectString", out var menu))
+        {
+            var cancel = LeveData.AddonText(LeveData.AddonCancel);
+            if (cancel.Length == 0) return Abort("讀不到「取消」的選項文字");
+            var entries = new AddonMaster.SelectString(menu).Entries;
+            var index = Array.FindIndex(entries, e => e.Text.Trim() == cancel);
+            if (index >= 0 && EzThrottler.Throttle("AutoLeve.Cancel", 1000)) entries[index].Select();
+            return false;
+        }
+
+        return !GenericHelpers.IsOccupied();
+    }
+
+    // ---- Client side ---------------------------------------------------------------------------
+
+    /// <summary>Talks to the client until the leve leaves the journal; the dialogs are answered in <see cref="HandleDialogs"/>.</summary>
+    private bool? DeliverToClient()
+    {
+        Status = "向理符委託人交貨";
+        var occupied = GenericHelpers.IsOccupied();
+        if (!IsAccepted() && !occupied) return true;
+        if (occupied) return false;
+
+        if (FindNpc(config.Client!) is not { } client)
+            return Abort("附近找不到理符委託人");
+
+        if (EzThrottler.Throttle("AutoLeve.Interact", 3000)) Interact(client);
+        return false;
+    }
+
+    private void HandleDialogs()
+    {
+        if (IsReady<AddonTalk>("Talk", out var talk) && EzThrottler.Throttle("AutoLeve.Talk", 200))
+            new AddonMaster.Talk(talk).Click();
+
+        if (IsReady<AddonSelectYesno>("SelectYesno", out var yesno) && EzThrottler.Throttle("AutoLeve.Yesno", 500))
+            new AddonMaster.SelectYesno(yesno).Yes();
+
+        if (IsReady<AddonJournalResult>("JournalResult", out var result) && EzThrottler.Throttle("AutoLeve.Journal", 500))
+            new AddonMaster.JournalResult(result).Complete();
+
+        HandleRequest();
+        HandleLeveChoice();
+        HandleRepeatChoice();
+    }
+
+    private void HandleRequest()
+    {
+        if (!IsReady<AddonRequest>("Request", out var request))
+        {
+            requestSlot = 0;
+            return;
+        }
+
+        var master = new AddonMaster.Request(request);
+        if (master.IsHandOverEnabled)
+        {
+            if (EzThrottler.Throttle("AutoLeve.HandOver", 500)) master.HandOver();
+            return;
+        }
+
+        if (requestSlot >= request->EntryCount || !EzThrottler.Throttle("AutoLeve.RequestSlot", 300)) return;
+
+        if (IsReady<AtkUnitBase>("ContextIconMenu", out var context))
+        {
+            Callback.Fire(context, false, 0, 0, ContextIconMenuHandOver, 0, 0);
+            requestSlot++;
+        }
+        else
+        {
+            Callback.Fire(&request->AtkUnitBase, false, 2, requestSlot, 0, 0);
+        }
+    }
+
+    /// <summary>With several leves for one client, the client first asks which one to report.</summary>
+    private void HandleLeveChoice()
+    {
+        if (!IsReady<AddonSelectIconString>("SelectIconString", out var menu)) return;
+        if (!EzThrottler.Throttle("AutoLeve.LeveChoice", 1000)) return;
+
+        var entries = new AddonMaster.SelectIconString(menu).Entries;
+        var index = Array.FindIndex(entries, e => e.Text.Contains(leve!.Name, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            Stop($"委託人選單裡沒有「{leve!.Name}」");
+            return;
+        }
+
+        entries[index].Select();
+    }
+
+    /// <summary>Leves with repeats ask whether to deliver again; continue while the bags still hold a full set.</summary>
+    private void HandleRepeatChoice()
+    {
+        if (!IsReady<AddonSelectString>("SelectString", out var menu)) return;
+
+        var continueText = LeveData.CraftLeveClientText(LeveData.ContinueDelivery);
+        if (continueText.Length == 0) return;
+        var entries = new AddonMaster.SelectString(menu).Entries;
+        if (!entries.Any(e => e.Text.Contains(continueText, StringComparison.Ordinal))) return;
+        if (!EzThrottler.Throttle("AutoLeve.Repeat", 1000)) return;
+
+        var wanted = LeveData.OwnedCount(leve!.ItemId) >= leve.ItemCount
+                         ? continueText
+                         : LeveData.CraftLeveClientText(LeveData.EndDelivery);
+        var index = Array.FindIndex(entries, e => e.Text.Contains(wanted, StringComparison.Ordinal));
+        if (index >= 0) entries[index].Select();
+    }
+
+    // ---- Helpers -------------------------------------------------------------------------------
+
+    private bool? Abort(string reason)
+    {
+        abortReason = reason;
+        return null;
+    }
+
+    private bool IsAccepted() => leve != null && QuestManager.Instance()->GetLeveQuestById((ushort)leve.RowId) != null;
+
+    private static bool IsReady<T>(string name, out T* addon) where T : unmanaged
+        => GenericHelpers.TryGetAddonByName(name, out addon) && GenericHelpers.IsAddonReady((AtkUnitBase*)addon);
+
+    public static IGameObject? FindNpc(NpcRef npc)
+        => Svc.Objects.SearchById(npc.GameObjectId)
+           ?? Svc.Objects.FirstOrDefault(o => o.ObjectKind == ObjectKind.EventNpc && o.BaseId == npc.BaseId);
+
+    private static void Interact(IGameObject target)
+    {
+        var obj = (GameObject*)target.Address;
+        TargetSystem.Instance()->Target = obj;
+        TargetSystem.Instance()->InteractWithObject(obj);
+    }
+
+    /// <summary>Sends an event to AgentLeveQuest, the same call the GuildLeve window makes when a leve is accepted.</summary>
+    private static void SendLeveQuestEvent(int eventId, uint leveId)
+    {
+        var agent = AgentModule.Instance()->GetAgentByInternalId(AgentId.LeveQuest);
+        var ret = stackalloc AtkValue[1];
+        var values = stackalloc AtkValue[2];
+        values[0].SetInt(eventId);
+        values[1].SetUInt(leveId);
+        agent->ReceiveEvent(ret, values, 2, 0);
+    }
+
+    private static void Notify(string message)
+    {
+        Svc.Chat.Print($"[AutoLeve] {message}");
+        Svc.Toasts.ShowNormal(message);
+    }
+}

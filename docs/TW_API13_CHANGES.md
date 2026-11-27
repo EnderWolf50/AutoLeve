@@ -1,0 +1,53 @@
+# AutoLeve Taiwan API 13 maintenance
+
+## Lineage
+
+AutoLeve has no upstream plugin. Its flow comes from the `AutoLeveQuests` module of Daily Routines (AtmoOmen), read from the AGPL-3.0 snapshot `hakyeong/DailyRoutines` at `a5e5231603252e74f73c9b483ba6a1474b1d8633` (2024-07-09), files `DailyRoutines/Modules/General/AutoLeveQuests.cs` and its preceding modules `DailyRoutines/Modules/UIOperation/AutoRequestItemSubmit.cs`, `AutoTalkSkip.cs` and `AutoQuestComplete.cs`. The official `Dalamud-DailyRoutines/DailyRoutines` repository now publishes no source, and the installed Daily Routines 1.9.3.3 ships the module with runtime-decrypted method bodies, so that snapshot is the only readable reference.
+
+## Changes
+
+Differences from the 2024 module, which ran inside Daily Routines on API 9/10:
+
+- `AutoLeve/Plugin.cs`: a standalone plugin entry with the `/autoleve` command (`start`, `stop`, or no argument to toggle the window). It stops a run on a territory change.
+- `AutoLeve/LeveRunner.cs`: the accept-and-deliver loop on ECommons' `NeoTaskManager`. The three preceding modules are folded in as `HandleDialogs`, active only during a run: Talk click, SelectYesno Yes, Request fill and hand-over (`ContextIconMenu` callback `0, 0, 1021003, 0, 0`, as in `AutoRequestItemSubmit`), JournalResult Complete, the SelectIconString leve choice, and the CraftLeveClient continue/end choice for leves with repeats.
+- `AutoLeve/LeveRunner.cs`: leve allowances come from `QuestManager.NumLeveAllowances` instead of the signature `88 05 ?? ?? ?? ?? 0F B7 41 06`. Each round checks allowances, the 16-leve journal limit, and that the bags hold one full set of the hand-in item before going to the levemete. A leve already in the journal skips the levemete and goes straight to the client.
+- `AutoLeve/LeveRunner.cs`: the `GameObjectRotate` hook (random player facing) and the `ExecuteCommand` 3 rewrite to `int.MinValue / 4` were dropped. Neither is needed for the accept-and-deliver flow.
+- `AutoLeve/Configuration.cs`: the levemete, client and leve persist across restarts. NPCs are stored by `GameObjectId` with `BaseId` as the fallback lookup, instead of raw `GameObject*` pointers that the 2024 module cleared on every zone change.
+- `AutoLeve/LeveData.cs`: the leve list keeps the 2024 filter (issued in the current territory's `PlaceName`, `ClassJobCategory` 9–16 or 19) and adds the hand-in item, count and owned count from `CraftLeve`. The fieldcraft/tradecraft choice reads `Addon` 595/596, as in 2024.
+
+Taiwan client data read from `D:\Games\FINAL FANTASY XIV TC\game\sqpack` (`ffxivgame.ver` 2026.11.05.0000.0000) with the Taiwan Dalamud `Lumina.dll`, language `TraditionalChinese`:
+
+| Source | Row | Text |
+|---|---|---|
+| `Addon` | 581 | 取消 |
+| `Addon` | 595 | 採集任務 |
+| `Addon` | 596 | 製作任務 |
+| `leve/CraftLeveClient` | 1 | 繼續交貨 |
+| `leve/CraftLeveClient` | 2 | 結束任務 |
+| `ClassJobCategory` | 9–16, 19 | 木工師…烹調師, 漁師 |
+
+Every one of the 1240 named delivery leves has a `CraftLeve` row with a hand-in item; 294 have repeats. Territory 962 (舊薩雷安) lists 90 of them.
+
+## Build and package
+
+```bash
+dotnet restore AutoLeve/AutoLeve.csproj "-p:DalamudLibPath=${DALAMUD_HOME}\\"
+dotnet build AutoLeve/AutoLeve.csproj -c Release --no-restore "-p:DalamudLibPath=${DALAMUD_HOME}\\"
+```
+
+Last verified 2026-11-27: 0 warnings, `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.0.0.
+
+## Runtime verification
+
+Nothing has been confirmed in game yet. Pending:
+
+- The plugin loads on the Taiwan client and the window opens.
+- `QuestManager.NumLeveAllowances` matches the in-game allowance count.
+- The `AgentLeveQuest` event `(3, leveId)` accepts the selected leve from the GuildLeve window.
+- The `ContextIconMenu` callback fills the Request slot, and the hand-over completes.
+- The SelectIconString entry text contains the leve name when one client holds several leves.
+- A leve with repeats shows the 繼續交貨 / 結束任務 menu and the choice follows the owned count.
+
+## Rebase policy
+
+There is no upstream to rebase onto. A later Daily Routines change can only be ported by hand, and only from source published under a compatible license.

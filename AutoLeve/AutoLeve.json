@@ -1,0 +1,9 @@
+{
+  "Author": "EnderWolf50",
+  "Name": "AutoLeve",
+  "Punchline": "自動批次完成生產理符 / Batch-complete tradecraft leves",
+  "Description": "選定理符發行人、委託人與理符任務後，自動重複「接取 → 交貨 → 完成」直到受理限額用完或交貨道具不足。成品需自行準備。\nPick a levemete, a client and a leve, then repeat accept -> hand over -> complete until allowances or items run out. Crafting the items is up to you.\n\nBased on the AutoLeveQuests module of Daily Routines (AtmoOmen, AGPL-3.0).",
+  "Tags": [ "Leve", "理符", "Auto" ],
+  "RepoUrl": "https://github.com/EnderWolf50/AutoLeve",
+  "Changelog": ""
+}
