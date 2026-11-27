@@ -19,6 +19,9 @@ internal sealed unsafe class MainWindow : Window
     private ushort levesTerritory;
     private string search = string.Empty;
 
+    // Height of everything below the leve list, measured each frame so the list fills exactly the space left.
+    private float bottomHeight = 80;
+
     public MainWindow(Configuration config, LeveRunner runner) : base("AutoLeve 自動批次完成生產理符###AutoLeveMain")
     {
         this.config = config;
@@ -41,17 +44,16 @@ internal sealed unsafe class MainWindow : Window
             DrawLeveList();
         }
 
-        ImGui.Separator();
+        var bottomStart = ImGui.GetCursorPosY();
         DrawSettings();
-        ImGui.Separator();
         DrawControls();
+        bottomHeight = ImGui.GetCursorPosY() - bottomStart;
     }
-
-    // Rows below the leve list: three settings, the pause checkbox, the reset button, two separators and the start row.
-    private const float RowsBelowList = 8.5f;
 
     private void DrawSettings()
     {
+        if (!ImGui.CollapsingHeader("設定")) return;
+
         var changed = false;
 
         ImGui.SetNextItemWidth(120);
@@ -143,7 +145,7 @@ internal sealed unsafe class MainWindow : Window
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##AutoLeveSearch", "搜尋理符、職業、道具或 ID", ref search, 128);
 
-        using var child = ImRaii.Child("##AutoLeveList", new Vector2(-1, -ImGui.GetFrameHeightWithSpacing() * RowsBelowList), true);
+        using var child = ImRaii.Child("##AutoLeveList", new Vector2(-1, -bottomHeight), true);
         if (!child) return;
 
         if (leves.Count == 0)

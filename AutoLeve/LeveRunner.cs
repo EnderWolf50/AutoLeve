@@ -38,6 +38,10 @@ internal sealed unsafe class LeveRunner : IDisposable
     private LeveEntry? leve;
     private string? abortReason;
     private readonly Dictionary<string, long> firstSeen = [];
+    private ulong requestReadyFrame;
+
+    // TextAdvance waits this many frames after the Request window is ready before it hands over (ExecRequestComplete).
+    private const ulong RequestHandOverFrames = 4;
     private int guildLeveCloses;
     private int clientAttempts;
 
@@ -175,7 +179,11 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (FindNpc(config.Levemete!) is not { } mete)
             return Abort("附近找不到理符發行人");
 
-        if (EzThrottler.Throttle("AutoLeve.InteractLevemete", InteractRetryMs)) Interact(mete);
+        if (EzThrottler.Throttle("AutoLeve.InteractLevemete", InteractRetryMs))
+        {
+            Log("Levemete: interact");
+            Interact(mete);
+        }
         return false;
     }
 
@@ -191,7 +199,11 @@ internal sealed unsafe class LeveRunner : IDisposable
         var index = Array.FindIndex(entries, e => e.Text.Contains(genre, StringComparison.Ordinal));
         if (index < 0) return Abort($"發行人選單裡沒有「{genre}」");
 
-        if (EzThrottler.Throttle("AutoLeve.Genre", RetryMs)) entries[index].Select();
+        if (EzThrottler.Throttle("AutoLeve.Genre", RetryMs))
+        {
+            Log($"SelectString: pick {genre}");
+            entries[index].Select();
+        }
         return false;
     }
 
@@ -204,7 +216,10 @@ internal sealed unsafe class LeveRunner : IDisposable
             return Abort($"已接取 {MaxAcceptedLeves} 個理符，請先完成或放棄一些");
 
         if (EzThrottler.Throttle("AutoLeve.Accept", RetryMs))
-            SendLeveQuestEvent(3, leve!.RowId);
+        {
+            Log($"GuildLeve: accept leve {leve!.RowId}");
+            SendLeveQuestEvent(3, leve.RowId);
+        }
         return false;
     }
 
@@ -231,7 +246,11 @@ internal sealed unsafe class LeveRunner : IDisposable
             if (cancel.Length == 0) return Abort("讀不到「取消」的選項文字");
             var entries = new AddonMaster.SelectString(menu).Entries;
             var index = Array.FindIndex(entries, e => e.Text.Trim() == cancel);
-            if (index >= 0 && EzThrottler.Throttle("AutoLeve.Cancel", RetryMs)) entries[index].Select();
+            if (index >= 0 && EzThrottler.Throttle("AutoLeve.Cancel", RetryMs))
+            {
+                Log($"SelectString: pick {cancel}");
+                entries[index].Select();
+            }
             return false;
         }
 
@@ -255,6 +274,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (++clientAttempts > MaxClientAttempts)
             return Abort($"向委託人交貨 {MaxClientAttempts} 次都沒有完成。交貨視窗可能被其他 plugin 關掉（可調高「對話框等待」），或離委託人太遠");
 
+        Log($"Client: interact, attempt {clientAttempts}");
         Interact(client);
         return false;
     }
@@ -262,13 +282,22 @@ internal sealed unsafe class LeveRunner : IDisposable
     private void HandleDialogs()
     {
         if (IsReady<AddonTalk>("Talk", out var talk) && Settled("Talk") && EzThrottler.Throttle("AutoLeve.Talk", RetryMs))
+        {
+            Log("Talk: click");
             new AddonMaster.Talk(talk).Click();
+        }
 
         if (IsReady<AddonSelectYesno>("SelectYesno", out var yesno) && Settled("SelectYesno") && EzThrottler.Throttle("AutoLeve.Yesno", RetryMs))
+        {
+            Log($"SelectYesno: yes ({new AddonMaster.SelectYesno(yesno).Text})");
             new AddonMaster.SelectYesno(yesno).Yes();
+        }
 
         if (IsReady<AddonJournalResult>("JournalResult", out var result) && Settled("JournalResult") && EzThrottler.Throttle("AutoLeve.Journal", RetryMs))
+        {
+            Log("JournalResult: complete");
             new AddonMaster.JournalResult(result).Complete();
+        }
 
         HandleRequest();
         HandleLeveChoice();
@@ -286,21 +315,32 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (!Settled("Request", otherPlugins.IsPaused ? 0 : MinRequestSettleMs)) return;
 
         var master = new AddonMaster.Request(request);
-        if (master.IsHandOverEnabled)
+        var filledByUs = requestSlot >= request->EntryCount;
+        // Right after the window opens its hand-over button can still read as enabled; pressing it then cancels the
+        // hand-over. Wait a few frames, and while the other plugins are paused only press it once AutoLeve has filled
+        // every slot itself.
+        var framesOpen = Svc.PluginInterface.UiBuilder.FrameCount - requestReadyFrame;
+        if (master.IsHandOverEnabled && framesOpen >= RequestHandOverFrames && (filledByUs || !otherPlugins.IsPaused))
         {
-            if (EzThrottler.Throttle("AutoLeve.HandOver", RetryMs)) master.HandOver();
+            if (EzThrottler.Throttle("AutoLeve.HandOver", RetryMs))
+            {
+                Log($"Request: hand over ({framesOpen} frames open, slots filled by AutoLeve: {requestSlot}/{request->EntryCount})");
+                master.HandOver();
+            }
             return;
         }
 
-        if (requestSlot >= request->EntryCount || !EzThrottler.Throttle("AutoLeve.RequestSlot", RetryMs)) return;
+        if (filledByUs || !EzThrottler.Throttle("AutoLeve.RequestSlot", RetryMs)) return;
 
         if (IsReady<AtkUnitBase>("ContextIconMenu", out var context))
         {
+            Log($"Request: pick the item for slot {requestSlot}");
             Callback.Fire(context, false, 0, 0, ContextIconMenuHandOver, 0, 0);
             requestSlot++;
         }
         else
         {
+            Log($"Request: open slot {requestSlot} ({framesOpen} frames open)");
             Callback.Fire(&request->AtkUnitBase, false, 2, requestSlot, 0, 0);
         }
     }
@@ -319,6 +359,7 @@ internal sealed unsafe class LeveRunner : IDisposable
             return;
         }
 
+        Log($"SelectIconString: pick {entries[index].Text}");
         entries[index].Select();
     }
 
@@ -337,7 +378,9 @@ internal sealed unsafe class LeveRunner : IDisposable
                          ? continueText
                          : LeveData.CraftLeveClientText(LeveData.EndDelivery);
         var index = Array.FindIndex(entries, e => e.Text.Contains(wanted, StringComparison.Ordinal));
-        if (index >= 0) entries[index].Select();
+        if (index < 0) return;
+        Log($"SelectString: pick {wanted}");
+        entries[index].Select();
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
@@ -359,8 +402,8 @@ internal sealed unsafe class LeveRunner : IDisposable
         {
             if (!IsReady<AtkUnitBase>(name, out _))
                 firstSeen.Remove(name);
-            else
-                firstSeen.TryAdd(name, now);
+            else if (firstSeen.TryAdd(name, now) && name == "Request")
+                requestReadyFrame = Svc.PluginInterface.UiBuilder.FrameCount;
         }
     }
 
@@ -400,8 +443,12 @@ internal sealed unsafe class LeveRunner : IDisposable
         agent->ReceiveEvent(ret, values, 2, 0);
     }
 
+    /// <summary>Each action AutoLeve takes, in dalamud.log, so a stuck run can be traced step by step.</summary>
+    private static void Log(string message) => Svc.Log.Information($"[Run] {message}");
+
     private static void Notify(string message)
     {
+        Log($"Notice: {message}");
         Svc.Chat.Print($"[AutoLeve] {message}");
         Svc.Toasts.ShowNormal(message);
     }
