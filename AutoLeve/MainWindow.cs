@@ -60,7 +60,7 @@ internal sealed unsafe class MainWindow : Window
 
         ImGui.SetNextItemWidth(240);
         changed |= ImGui.SliderInt("對話框等待 (ms)", ref config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
-        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調低；和它們搶著點而出錯時調高。");
+        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調低；和它們搶著點而出錯時調高。\n交貨視窗（Request）不論這裡設多少，至少等 1000 ms。");
 
         ImGui.SetNextItemWidth(240);
         changed |= ImGui.SliderInt("重試間隔 (ms)", ref config.RetryMs, Configuration.MinRetryMs, Configuration.MaxRetryMs);

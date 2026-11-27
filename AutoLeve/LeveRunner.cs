@@ -38,6 +38,18 @@ internal sealed unsafe class LeveRunner : IDisposable
     private string? abortReason;
     private readonly Dictionary<string, long> firstSeen = [];
     private int guildLeveCloses;
+    private int clientAttempts;
+    private long stoppedAt;
+
+    // Talking to the client again after a talk that ended without the hand-in means something keeps cancelling it.
+    private const int MaxClientAttempts = 3;
+
+    // The Request window waits at least this long whatever the settle setting: two plugins filling it in the same
+    // frame cancel it, and the client answers 「做好的東西忘記拿了？」 instead of taking the items.
+    private const int MinRequestSettleMs = 1000;
+
+    // The Stop button turns into Start in place, so a second click right after stopping would start a new run.
+    private const int RestartCooldownMs = 1000;
     private int requestSlot;
     private bool running;
 
@@ -61,6 +73,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     public string? StartBlocker()
     {
         if (running) return "正在執行中";
+        if (Environment.TickCount64 - stoppedAt < RestartCooldownMs) return "剛停止，請稍候再開始";
         if (config.Levemete == null) return "未選擇理符發行人";
         if (config.Client == null) return "未選擇理符委託人";
         if (config.Levemete.GameObjectId == config.Client.GameObjectId) return "理符發行人和委託人重複";
@@ -90,6 +103,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     {
         if (!running) return;
         running = false;
+        stoppedAt = Environment.TickCount64;
         tasks.Abort();
         Status = reason;
         Notify(reason);
@@ -135,6 +149,8 @@ internal sealed unsafe class LeveRunner : IDisposable
             tasks.Enqueue(AcceptLeve, "AcceptLeve");
             tasks.Enqueue(LeaveLevemete, "LeaveLevemete");
         }
+
+        clientAttempts = 0;
 
         tasks.Enqueue(DeliverToClient, "DeliverToClient", new TaskManagerConfiguration(timeLimitMS: 60_000));
         tasks.Enqueue(() =>
@@ -237,7 +253,11 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (FindNpc(config.Client!) is not { } client)
             return Abort("附近找不到理符委託人");
 
-        if (EzThrottler.Throttle("AutoLeve.InteractClient", InteractRetryMs)) Interact(client);
+        if (!EzThrottler.Throttle("AutoLeve.InteractClient", InteractRetryMs)) return false;
+        if (++clientAttempts > MaxClientAttempts)
+            return Abort($"向委託人交貨 {MaxClientAttempts} 次都沒有完成。交貨視窗可能被其他 plugin 關掉（可調高「對話框等待」），或離委託人太遠");
+
+        Interact(client);
         return false;
     }
 
@@ -264,7 +284,7 @@ internal sealed unsafe class LeveRunner : IDisposable
             requestSlot = 0;
             return;
         }
-        if (!Settled("Request")) return;
+        if (!Settled("Request", MinRequestSettleMs)) return;
 
         var master = new AddonMaster.Request(request);
         if (master.IsHandOverEnabled)
@@ -346,9 +366,9 @@ internal sealed unsafe class LeveRunner : IDisposable
     }
 
     /// <summary>True once the dialog has been ready for the configured settle time.</summary>
-    private bool Settled(string addon)
+    private bool Settled(string addon, int minimumMs = 0)
         => firstSeen.TryGetValue(addon, out var since)
-           && Environment.TickCount64 - since >= Math.Clamp(config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
+           && Environment.TickCount64 - since >= Math.Max(minimumMs, Math.Clamp(config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs));
 
     private int RetryMs => Math.Clamp(config.RetryMs, Configuration.MinRetryMs, Configuration.MaxRetryMs);
 
