@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
@@ -26,6 +27,10 @@ internal sealed unsafe class LeveRunner : IDisposable
 {
     private const int MaxAcceptedLeves = 16;
 
+    // How long a dialog stays up before AutoLeve answers it, so a plugin that already answers it (YesAlready,
+    // TextAdvance) goes first and AutoLeve only fills in what nobody else handles.
+    private const int SettleMs = 600;
+
     // ContextIconMenu callback that picks the first offered item for a Request slot.
     private const int ContextIconMenuHandOver = 1021003;
 
@@ -34,6 +39,8 @@ internal sealed unsafe class LeveRunner : IDisposable
 
     private LeveEntry? leve;
     private string? abortReason;
+    private readonly Dictionary<string, long> firstSeen = [];
+    private int guildLeveCloses;
     private int requestSlot;
     private bool running;
 
@@ -102,6 +109,7 @@ internal sealed unsafe class LeveRunner : IDisposable
             return;
         }
 
+        TrackAddons();
         HandleDialogs();
     }
 
@@ -124,6 +132,7 @@ internal sealed unsafe class LeveRunner : IDisposable
 
         if (!accepted)
         {
+            guildLeveCloses = 0;
             tasks.Enqueue(InteractWithLevemete, "InteractWithLevemete");
             tasks.Enqueue(SelectLeveGenre, "SelectLeveGenre");
             tasks.Enqueue(AcceptLeve, "AcceptLeve");
@@ -143,7 +152,8 @@ internal sealed unsafe class LeveRunner : IDisposable
     private bool? InteractWithLevemete()
     {
         Status = "與理符發行人交談";
-        if (IsReady<AddonSelectString>("SelectString", out _)) return true;
+        // Another plugin may already have picked the genre, so the GuildLeve window counts as arriving too.
+        if (IsAccepted() || IsReady<AtkUnitBase>("GuildLeve", out _) || IsReady<AddonSelectString>("SelectString", out _)) return true;
         if (GenericHelpers.IsOccupied()) return false;
 
         if (FindNpc(config.Levemete!) is not { } mete)
@@ -156,8 +166,8 @@ internal sealed unsafe class LeveRunner : IDisposable
     private bool? SelectLeveGenre()
     {
         Status = "選擇理符類別";
-        if (IsReady<AtkUnitBase>("GuildLeve", out _)) return true;
-        if (!IsReady<AddonSelectString>("SelectString", out var menu)) return false;
+        if (IsAccepted() || IsReady<AtkUnitBase>("GuildLeve", out _)) return true;
+        if (!(IsReady<AddonSelectString>("SelectString", out var menu) && Settled("SelectString"))) return false;
 
         var genre = LeveData.AddonText(leve!.IsFisher ? LeveData.AddonFieldcraft : LeveData.AddonTradecraft);
         if (genre.Length == 0) return Abort("讀不到理符類別的選項文字");
@@ -189,6 +199,9 @@ internal sealed unsafe class LeveRunner : IDisposable
         {
             if (EzThrottler.Throttle("AutoLeve.CloseGuildLeve", 1000))
             {
+                // Another plugin re-picking the genre each time the menu returns would reopen this window forever.
+                if (++guildLeveCloses > 3)
+                    return Abort("理符列表關閉後一直被重新打開，請檢查其他 plugin（例如 YesAlready）的選單自動選擇規則");
                 guildLeve->FireCloseCallback();
                 guildLeve->Close(true);
             }
@@ -197,6 +210,7 @@ internal sealed unsafe class LeveRunner : IDisposable
 
         if (IsReady<AddonSelectString>("SelectString", out var menu))
         {
+            if (!Settled("SelectString")) return false;
             var cancel = LeveData.AddonText(LeveData.AddonCancel);
             if (cancel.Length == 0) return Abort("讀不到「取消」的選項文字");
             var entries = new AddonMaster.SelectString(menu).Entries;
@@ -227,13 +241,13 @@ internal sealed unsafe class LeveRunner : IDisposable
 
     private void HandleDialogs()
     {
-        if (IsReady<AddonTalk>("Talk", out var talk) && EzThrottler.Throttle("AutoLeve.Talk", 200))
+        if (IsReady<AddonTalk>("Talk", out var talk) && Settled("Talk") && EzThrottler.Throttle("AutoLeve.Talk", 300))
             new AddonMaster.Talk(talk).Click();
 
-        if (IsReady<AddonSelectYesno>("SelectYesno", out var yesno) && EzThrottler.Throttle("AutoLeve.Yesno", 500))
+        if (IsReady<AddonSelectYesno>("SelectYesno", out var yesno) && Settled("SelectYesno") && EzThrottler.Throttle("AutoLeve.Yesno", 500))
             new AddonMaster.SelectYesno(yesno).Yes();
 
-        if (IsReady<AddonJournalResult>("JournalResult", out var result) && EzThrottler.Throttle("AutoLeve.Journal", 500))
+        if (IsReady<AddonJournalResult>("JournalResult", out var result) && Settled("JournalResult") && EzThrottler.Throttle("AutoLeve.Journal", 500))
             new AddonMaster.JournalResult(result).Complete();
 
         HandleRequest();
@@ -248,6 +262,7 @@ internal sealed unsafe class LeveRunner : IDisposable
             requestSlot = 0;
             return;
         }
+        if (!Settled("Request")) return;
 
         var master = new AddonMaster.Request(request);
         if (master.IsHandOverEnabled)
@@ -272,7 +287,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     /// <summary>With several leves for one client, the client first asks which one to report.</summary>
     private void HandleLeveChoice()
     {
-        if (!IsReady<AddonSelectIconString>("SelectIconString", out var menu)) return;
+        if (!(IsReady<AddonSelectIconString>("SelectIconString", out var menu) && Settled("SelectIconString"))) return;
         if (!EzThrottler.Throttle("AutoLeve.LeveChoice", 1000)) return;
 
         var entries = new AddonMaster.SelectIconString(menu).Entries;
@@ -295,7 +310,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (continueText.Length == 0) return;
         var entries = new AddonMaster.SelectString(menu).Entries;
         if (!entries.Any(e => e.Text.Contains(continueText, StringComparison.Ordinal))) return;
-        if (!EzThrottler.Throttle("AutoLeve.Repeat", 1000)) return;
+        if (!Settled("SelectString") || !EzThrottler.Throttle("AutoLeve.Repeat", 1000)) return;
 
         var wanted = LeveData.OwnedCount(leve!.ItemId) >= leve.ItemCount
                          ? continueText
@@ -311,6 +326,26 @@ internal sealed unsafe class LeveRunner : IDisposable
         abortReason = reason;
         return null;
     }
+
+    private static readonly string[] TrackedAddons =
+        ["Talk", "SelectYesno", "JournalResult", "Request", "SelectIconString", "SelectString"];
+
+    /// <summary>Records when each tracked dialog became ready; called once per frame before anything reads it.</summary>
+    private void TrackAddons()
+    {
+        var now = Environment.TickCount64;
+        foreach (var name in TrackedAddons)
+        {
+            if (!IsReady<AtkUnitBase>(name, out _))
+                firstSeen.Remove(name);
+            else
+                firstSeen.TryAdd(name, now);
+        }
+    }
+
+    /// <summary>True once the dialog has been ready for <see cref="SettleMs"/>.</summary>
+    private bool Settled(string addon)
+        => firstSeen.TryGetValue(addon, out var since) && Environment.TickCount64 - since >= SettleMs;
 
     private bool IsAccepted() => leve != null && QuestManager.Instance()->GetLeveQuestById((ushort)leve.RowId) != null;
 
