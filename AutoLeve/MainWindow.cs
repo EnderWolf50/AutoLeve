@@ -23,7 +23,9 @@ internal sealed unsafe class MainWindow : Window
     {
         this.config = config;
         this.runner = runner;
-        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 520) };
+        Size = new Vector2(560, 520);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(320, 240) };
     }
 
     public override void Draw()

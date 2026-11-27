@@ -39,7 +39,6 @@ internal sealed unsafe class LeveRunner : IDisposable
     private readonly Dictionary<string, long> firstSeen = [];
     private int guildLeveCloses;
     private int clientAttempts;
-    private long stoppedAt;
 
     // Talking to the client again after a talk that ended without the hand-in means something keeps cancelling it.
     private const int MaxClientAttempts = 3;
@@ -47,9 +46,6 @@ internal sealed unsafe class LeveRunner : IDisposable
     // The Request window waits at least this long whatever the settle setting: two plugins filling it in the same
     // frame cancel it, and the client answers 「做好的東西忘記拿了？」 instead of taking the items.
     private const int MinRequestSettleMs = 1000;
-
-    // The Stop button turns into Start in place, so a second click right after stopping would start a new run.
-    private const int RestartCooldownMs = 1000;
     private int requestSlot;
     private bool running;
 
@@ -73,7 +69,6 @@ internal sealed unsafe class LeveRunner : IDisposable
     public string? StartBlocker()
     {
         if (running) return "正在執行中";
-        if (Environment.TickCount64 - stoppedAt < RestartCooldownMs) return "剛停止，請稍候再開始";
         if (config.Levemete == null) return "未選擇理符發行人";
         if (config.Client == null) return "未選擇理符委託人";
         if (config.Levemete.GameObjectId == config.Client.GameObjectId) return "理符發行人和委託人重複";
@@ -103,7 +98,6 @@ internal sealed unsafe class LeveRunner : IDisposable
     {
         if (!running) return;
         running = false;
-        stoppedAt = Environment.TickCount64;
         tasks.Abort();
         Status = reason;
         Notify(reason);
