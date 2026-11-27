@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
@@ -22,7 +23,7 @@ internal sealed unsafe class MainWindow : Window
     {
         this.config = config;
         this.runner = runner;
-        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 420) };
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(560, 520) };
     }
 
     public override void Draw()
@@ -39,7 +40,47 @@ internal sealed unsafe class MainWindow : Window
         }
 
         ImGui.Separator();
+        DrawSettings();
+        ImGui.Separator();
         DrawControls();
+    }
+
+    // Rows below the leve list: three settings, the reset button, two separators and the start row.
+    private const float RowsBelowList = 7.5f;
+
+    private void DrawSettings()
+    {
+        var changed = false;
+
+        ImGui.SetNextItemWidth(120);
+        changed |= ImGui.InputInt("執行次數", ref config.MaxRuns);
+        config.MaxRuns = Math.Max(0, config.MaxRuns);
+        ImGui.SameLine();
+        ImGui.TextColored(ImGuiColors.DalamudGrey, "0 = 直到受理限額或交貨道具用完");
+
+        ImGui.SetNextItemWidth(240);
+        changed |= ImGui.SliderInt("對話框等待 (ms)", ref config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
+        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調低；和它們搶著點而出錯時調高。");
+
+        ImGui.SetNextItemWidth(240);
+        changed |= ImGui.SliderInt("重試間隔 (ms)", ref config.RetryMs, Configuration.MinRetryMs, Configuration.MaxRetryMs);
+        HelpMarker($"同一個操作沒有生效時，隔這麼久再試一次；第一次操作不等待。\n與 NPC 互動的重試至少間隔 {Configuration.MinInteractRetryMs} ms。");
+
+        if (ImGui.Button("恢復預設速度"))
+        {
+            config.SettleMs = Configuration.DefaultSettleMs;
+            config.RetryMs = Configuration.DefaultRetryMs;
+            changed = true;
+        }
+
+        if (changed) config.Save();
+    }
+
+    private static void HelpMarker(string text)
+    {
+        ImGui.SameLine();
+        ImGui.TextDisabled("(?)");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(text);
     }
 
     private void DrawStatus()
@@ -49,7 +90,8 @@ internal sealed unsafe class MainWindow : Window
             ImGui.TextUnformatted($"受理限額：{quests->NumLeveAllowances}　已接取理符：{quests->NumAcceptedLeveQuests}/16");
 
         var color = runner.IsRunning ? ImGuiColors.HealerGreen : ImGuiColors.DalamudGrey;
-        ImGui.TextColored(color, $"狀態：{runner.Status}　本次完成：{runner.Completed}");
+        var target = config.MaxRuns > 0 ? $" / {config.MaxRuns}" : string.Empty;
+        ImGui.TextColored(color, $"狀態：{runner.Status}　本次完成：{runner.Completed}{target}");
     }
 
     private void DrawNpcPicker(string label, ref NpcRef? npc)
@@ -93,7 +135,7 @@ internal sealed unsafe class MainWindow : Window
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##AutoLeveSearch", "搜尋理符、職業、道具或 ID", ref search, 128);
 
-        using var child = ImRaii.Child("##AutoLeveList", new Vector2(-1, -ImGui.GetFrameHeightWithSpacing() * 2.5f), true);
+        using var child = ImRaii.Child("##AutoLeveList", new Vector2(-1, -ImGui.GetFrameHeightWithSpacing() * RowsBelowList), true);
         if (!child) return;
 
         if (leves.Count == 0)

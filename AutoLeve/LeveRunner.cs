@@ -27,9 +27,6 @@ internal sealed unsafe class LeveRunner : IDisposable
 {
     private const int MaxAcceptedLeves = 16;
 
-    // How long a dialog stays up before AutoLeve answers it, so a plugin that already answers it (YesAlready,
-    // TextAdvance) goes first and AutoLeve only fills in what nobody else handles.
-    private const int SettleMs = 600;
 
     // ContextIconMenu callback that picks the first offered item for a Request slot.
     private const int ContextIconMenuHandOver = 1021003;
@@ -143,6 +140,11 @@ internal sealed unsafe class LeveRunner : IDisposable
         tasks.Enqueue(() =>
         {
             Completed++;
+            if (config.MaxRuns > 0 && Completed >= config.MaxRuns)
+            {
+                Stop($"已完成指定的 {config.MaxRuns} 次");
+                return;
+            }
             EnqueueRound();
         }, "NextRound");
     }
@@ -159,7 +161,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (FindNpc(config.Levemete!) is not { } mete)
             return Abort("附近找不到理符發行人");
 
-        if (EzThrottler.Throttle("AutoLeve.Interact", 2000)) Interact(mete);
+        if (EzThrottler.Throttle("AutoLeve.InteractLevemete", InteractRetryMs)) Interact(mete);
         return false;
     }
 
@@ -175,7 +177,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         var index = Array.FindIndex(entries, e => e.Text.Contains(genre, StringComparison.Ordinal));
         if (index < 0) return Abort($"發行人選單裡沒有「{genre}」");
 
-        if (EzThrottler.Throttle("AutoLeve.Genre", 1000)) entries[index].Select();
+        if (EzThrottler.Throttle("AutoLeve.Genre", RetryMs)) entries[index].Select();
         return false;
     }
 
@@ -187,7 +189,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (QuestManager.Instance()->NumAcceptedLeveQuests >= MaxAcceptedLeves)
             return Abort($"已接取 {MaxAcceptedLeves} 個理符，請先完成或放棄一些");
 
-        if (EzThrottler.Throttle("AutoLeve.Accept", 1000))
+        if (EzThrottler.Throttle("AutoLeve.Accept", RetryMs))
             SendLeveQuestEvent(3, leve!.RowId);
         return false;
     }
@@ -197,7 +199,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         Status = "離開理符發行人";
         if (IsReady<AtkUnitBase>("GuildLeve", out var guildLeve))
         {
-            if (EzThrottler.Throttle("AutoLeve.CloseGuildLeve", 1000))
+            if (EzThrottler.Throttle("AutoLeve.CloseGuildLeve", RetryMs))
             {
                 // Another plugin re-picking the genre each time the menu returns would reopen this window forever.
                 if (++guildLeveCloses > 3)
@@ -215,7 +217,7 @@ internal sealed unsafe class LeveRunner : IDisposable
             if (cancel.Length == 0) return Abort("讀不到「取消」的選項文字");
             var entries = new AddonMaster.SelectString(menu).Entries;
             var index = Array.FindIndex(entries, e => e.Text.Trim() == cancel);
-            if (index >= 0 && EzThrottler.Throttle("AutoLeve.Cancel", 1000)) entries[index].Select();
+            if (index >= 0 && EzThrottler.Throttle("AutoLeve.Cancel", RetryMs)) entries[index].Select();
             return false;
         }
 
@@ -235,19 +237,19 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (FindNpc(config.Client!) is not { } client)
             return Abort("附近找不到理符委託人");
 
-        if (EzThrottler.Throttle("AutoLeve.Interact", 3000)) Interact(client);
+        if (EzThrottler.Throttle("AutoLeve.InteractClient", InteractRetryMs)) Interact(client);
         return false;
     }
 
     private void HandleDialogs()
     {
-        if (IsReady<AddonTalk>("Talk", out var talk) && Settled("Talk") && EzThrottler.Throttle("AutoLeve.Talk", 300))
+        if (IsReady<AddonTalk>("Talk", out var talk) && Settled("Talk") && EzThrottler.Throttle("AutoLeve.Talk", RetryMs))
             new AddonMaster.Talk(talk).Click();
 
-        if (IsReady<AddonSelectYesno>("SelectYesno", out var yesno) && Settled("SelectYesno") && EzThrottler.Throttle("AutoLeve.Yesno", 500))
+        if (IsReady<AddonSelectYesno>("SelectYesno", out var yesno) && Settled("SelectYesno") && EzThrottler.Throttle("AutoLeve.Yesno", RetryMs))
             new AddonMaster.SelectYesno(yesno).Yes();
 
-        if (IsReady<AddonJournalResult>("JournalResult", out var result) && Settled("JournalResult") && EzThrottler.Throttle("AutoLeve.Journal", 500))
+        if (IsReady<AddonJournalResult>("JournalResult", out var result) && Settled("JournalResult") && EzThrottler.Throttle("AutoLeve.Journal", RetryMs))
             new AddonMaster.JournalResult(result).Complete();
 
         HandleRequest();
@@ -267,11 +269,11 @@ internal sealed unsafe class LeveRunner : IDisposable
         var master = new AddonMaster.Request(request);
         if (master.IsHandOverEnabled)
         {
-            if (EzThrottler.Throttle("AutoLeve.HandOver", 500)) master.HandOver();
+            if (EzThrottler.Throttle("AutoLeve.HandOver", RetryMs)) master.HandOver();
             return;
         }
 
-        if (requestSlot >= request->EntryCount || !EzThrottler.Throttle("AutoLeve.RequestSlot", 300)) return;
+        if (requestSlot >= request->EntryCount || !EzThrottler.Throttle("AutoLeve.RequestSlot", RetryMs)) return;
 
         if (IsReady<AtkUnitBase>("ContextIconMenu", out var context))
         {
@@ -288,7 +290,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     private void HandleLeveChoice()
     {
         if (!(IsReady<AddonSelectIconString>("SelectIconString", out var menu) && Settled("SelectIconString"))) return;
-        if (!EzThrottler.Throttle("AutoLeve.LeveChoice", 1000)) return;
+        if (!EzThrottler.Throttle("AutoLeve.LeveChoice", RetryMs)) return;
 
         var entries = new AddonMaster.SelectIconString(menu).Entries;
         var index = Array.FindIndex(entries, e => e.Text.Contains(leve!.Name, StringComparison.Ordinal));
@@ -310,7 +312,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (continueText.Length == 0) return;
         var entries = new AddonMaster.SelectString(menu).Entries;
         if (!entries.Any(e => e.Text.Contains(continueText, StringComparison.Ordinal))) return;
-        if (!Settled("SelectString") || !EzThrottler.Throttle("AutoLeve.Repeat", 1000)) return;
+        if (!Settled("SelectString") || !EzThrottler.Throttle("AutoLeve.Repeat", RetryMs)) return;
 
         var wanted = LeveData.OwnedCount(leve!.ItemId) >= leve.ItemCount
                          ? continueText
@@ -343,9 +345,14 @@ internal sealed unsafe class LeveRunner : IDisposable
         }
     }
 
-    /// <summary>True once the dialog has been ready for <see cref="SettleMs"/>.</summary>
+    /// <summary>True once the dialog has been ready for the configured settle time.</summary>
     private bool Settled(string addon)
-        => firstSeen.TryGetValue(addon, out var since) && Environment.TickCount64 - since >= SettleMs;
+        => firstSeen.TryGetValue(addon, out var since)
+           && Environment.TickCount64 - since >= Math.Clamp(config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
+
+    private int RetryMs => Math.Clamp(config.RetryMs, Configuration.MinRetryMs, Configuration.MaxRetryMs);
+
+    private int InteractRetryMs => Math.Max(RetryMs, Configuration.MinInteractRetryMs);
 
     private bool IsAccepted() => leve != null && QuestManager.Instance()->GetLeveQuestById((ushort)leve.RowId) != null;
 

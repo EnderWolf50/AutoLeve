@@ -14,6 +14,7 @@ Differences from the 2024 module, which ran inside Daily Routines on API 9/10:
 - `AutoLeve/LeveRunner.cs`: the `GameObjectRotate` hook (random player facing) and the `ExecuteCommand` 3 rewrite to `int.MinValue / 4` were dropped. Neither is needed for the accept-and-deliver flow.
 - `AutoLeve/Configuration.cs`: the levemete, client and leve persist across restarts. NPCs are stored by `GameObjectId` with `BaseId` as the fallback lookup, instead of raw `GameObject*` pointers that the 2024 module cleared on every zone change.
 - `AutoLeve/LeveRunner.cs`: coexists with plugins that answer the same dialogs. Each dialog handler waits until the dialog has been ready for 600 ms, so YesAlready or TextAdvance answer first and AutoLeve only fills in. The levemete steps also accept being moved past: the GuildLeve window or an accepted leve ends the talk and genre steps. If the GuildLeve window reopens more than 3 times while leaving, the run stops and names the menu auto-select rule as the likely cause.
+- `AutoLeve/Configuration.cs`, `AutoLeve/MainWindow.cs`, `AutoLeve/LeveRunner.cs`: user settings for the run count (`MaxRuns`, 0 = until allowances or items run out), the dialog settle time (`SettleMs`, default 300 ms) and the retry interval of every click (`RetryMs`, default 500 ms; NPC interactions retry no sooner than 1000 ms). The levemete and client interactions use separate throttles: in 0.1.0.1 they shared one with fixed 2000/3000 ms intervals, which set the pace of each round (about 5 s in the 2026-11-27 log, each NPC greeting exactly 2 s or 3 s after the previous interaction).
 - `AutoLeve/LeveData.cs`: the leve list keeps the 2024 filter (issued in the current territory's `PlaceName`, `ClassJobCategory` 9–16 or 19) and adds the hand-in item, count and owned count from `CraftLeve`. The fieldcraft/tradecraft choice reads `Addon` 595/596, as in 2024.
 
 Taiwan client data read from `D:\Games\FINAL FANTASY XIV TC\game\sqpack` (`ffxivgame.ver` 2026.11.05.0000.0000) with the Taiwan Dalamud `Lumina.dll`, language `TraditionalChinese`:
@@ -36,7 +37,7 @@ dotnet restore AutoLeve/AutoLeve.csproj "-p:DalamudLibPath=${DALAMUD_HOME}\\"
 dotnet build AutoLeve/AutoLeve.csproj -c Release --no-restore "-p:DalamudLibPath=${DALAMUD_HOME}\\"
 ```
 
-Last verified 2026-11-27: 0 warnings, `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.0.1.
+Last verified 2026-11-27: 0 warnings, `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.1.0.
 
 ## Runtime verification
 
@@ -45,6 +46,8 @@ Confirmed in game on 2026-11-27 with 0.1.0.0:
 - The plugin loads on the Taiwan client (`dalamud.log`: `This is ECommons v3.0.0.18 (release build) and AutoLeve v0.1.0.0`).
 - Interacting with the levemete works: the levemete's greeting appeared in chat right after the run started.
 - With YesAlready's list rule "格里格 → 製作任務" enabled, the genre menu closed before AutoLeve saw it and the first step timed out after 30 s. 0.1.0.1 fixes this by accepting the GuildLeve window as progress. YesAlready's `Features/SelectString.cs` skips a rule that matched the same target last time, so returning to the menu after closing GuildLeve does not re-pick the genre.
+
+- 0.1.0.1 completed rounds with YesAlready (menus, talk) and TextAdvance (request fill, hand-in, quest complete) installed. That confirms the leve accept event, the hand-over and the completion on the Taiwan client, with those plugins doing the dialog clicks.
 
 Pending:
 
