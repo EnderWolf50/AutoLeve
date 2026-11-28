@@ -41,9 +41,9 @@ dotnet restore AutoLeve/AutoLeve.csproj "-p:DalamudLibPath=${DALAMUD_HOME}\\"
 dotnet build AutoLeve/AutoLeve.csproj -c Release --no-restore "-p:DalamudLibPath=${DALAMUD_HOME}\\"
 ```
 
-Last verified 2026-11-27: 0 warnings, `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.3.0.
+Last verified 2026-11-29 at `aa7ea8b26` through the home repo's `scripts/build_plugins.py`: `AutoLeve/bin/Release/AutoLeve/latest.zip` holds `DalamudApiLevel` 13, `AssemblyVersion` 0.1.3.0 (the DLL's). The published package, `.local/packages/AutoLeve/latest.zip` in the home repo, carries 0.1.3.1 in its manifest: the source version's last component times 100 plus `twPatch` 1 (the home repo's `AGENTS.md`, Registry). SHA-256 `91c74a898551f40a46e83345743322dd03543c9bb73e90d501301ef41105ac19`.
 
-Published 2026-11-27 as release `api13-v0.1.3.0` on `EnderWolf50/AutoLeve` (asset `latest.zip`, SHA-256 `9850d37c6407bc16106bcdd00fa93d4a53e332ef0e15ae3310455dd105b0b3d2`) and listed in the home repo's `repo.json`. A later release needs a higher `AssemblyVersion` in `AutoLeve/AutoLeve.csproj`.
+Published 2026-11-29 as release `api13-v0.1.3.1` on `EnderWolf50/AutoLeve` and listed in the home repo's `repo.json`; the earlier release `api13-v0.1.3.0` (2026-11-27) remains. A later release needs a higher version: raise `Version` in `AutoLeve/AutoLeve.csproj` (then set `twPatch` back to 1) or raise `twPatch` in the home repo's `plugins.json`.
 
 ## Runtime verification
 
