@@ -214,11 +214,11 @@ internal sealed unsafe class LeveRunner : IDisposable
 
     private bool? AcceptLeve()
     {
-        Status = "接取理符";
+        Status = "領取理符";
         if (IsAccepted()) return true;
         if (!IsReady<AtkUnitBase>("GuildLeve", out _)) return false;
         if (QuestManager.Instance()->NumAcceptedLeveQuests >= MaxAcceptedLeves)
-            return Abort($"已接取 {MaxAcceptedLeves} 個理符，請先完成或放棄一些");
+            return Abort($"已領取 {MaxAcceptedLeves} 個理符，請先完成或放棄一些");
 
         if (EzThrottler.Throttle("AutoLeve.Accept", RetryMs))
         {
@@ -267,7 +267,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     /// <summary>Talks to the client until the leve leaves the journal; the dialogs are answered in <see cref="HandleDialogs"/>.</summary>
     private bool? DeliverToClient()
     {
-        Status = "向理符委託人交貨";
+        Status = "向理符委託人遞交";
         var occupied = GenericHelpers.IsOccupied();
         if (!IsAccepted() && !occupied) return true;
         if (occupied) return false;
@@ -277,7 +277,7 @@ internal sealed unsafe class LeveRunner : IDisposable
 
         if (!EzThrottler.Throttle("AutoLeve.InteractClient", InteractRetryMs)) return false;
         if (++clientAttempts > MaxClientAttempts)
-            return Abort($"向委託人交貨 {MaxClientAttempts} 次都沒有完成。交貨視窗可能被其他 plugin 關掉（可調高「對話框等待」），或離委託人太遠");
+            return Abort($"向委託人遞交 {MaxClientAttempts} 次都沒有完成。遞交視窗可能被其他 plugin 關掉（可調高「對話框等待」），或離委託人太遠");
 
         Log($"Client: interact, attempt {clientAttempts}");
         Interact(client);

@@ -22,7 +22,7 @@ internal sealed unsafe class MainWindow : Window
     // Height of everything below the leve list, measured each frame so the list fills exactly the space left.
     private float bottomHeight = 80;
 
-    public MainWindow(Configuration config, LeveRunner runner) : base("AutoLeve 自動批次完成生產理符###AutoLeveMain")
+    public MainWindow(Configuration config, LeveRunner runner) : base("AutoLeve 自動批次完成製作理符###AutoLeveMain")
     {
         this.config = config;
         this.runner = runner;
@@ -58,12 +58,12 @@ internal sealed unsafe class MainWindow : Window
         ImGui.SetNextItemWidth(100);
         changed |= ImGui.InputInt("執行次數", ref config.MaxRuns);
         config.MaxRuns = Math.Max(0, config.MaxRuns);
-        HelpMarker("0 = 直到受理限額或交貨道具用完");
+        HelpMarker("0 = 直到受理限額或遞交道具用完");
 
         ImGui.SameLine(0, 24);
         ImGui.SetNextItemWidth(160);
         changed |= ImGui.SliderInt("動作等待 (ms)", ref config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
-        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。\nTextAdvance 開著自動交貨時，交貨視窗至少等 1000 ms。");
+        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。\nTextAdvance 開著自動遞交時，遞交視窗至少等 1000 ms。");
 
         if (changed) config.Save();
         ImGui.Separator();
@@ -80,7 +80,7 @@ internal sealed unsafe class MainWindow : Window
     {
         var quests = QuestManager.Instance();
         if (quests != null)
-            ImGui.TextUnformatted($"受理限額：{quests->NumLeveAllowances}　已接取理符：{quests->NumAcceptedLeveQuests}/16");
+            ImGui.TextUnformatted($"受理限額：{quests->NumLeveAllowances}　已領取理符：{quests->NumAcceptedLeveQuests}/16");
 
         var color = runner.IsRunning ? ImGuiColors.HealerGreen : ImGuiColors.DalamudGrey;
         var target = config.MaxRuns > 0 ? $" / {config.MaxRuns}" : string.Empty;
@@ -133,7 +133,7 @@ internal sealed unsafe class MainWindow : Window
 
         if (leves.Count == 0)
         {
-            ImGui.TextColored(ImGuiColors.DalamudGrey, "這個區域沒有可交貨的生產或漁師理符。");
+            ImGui.TextColored(ImGuiColors.DalamudGrey, "這個區域沒有可遞交的製作或漁師理符。");
             return;
         }
 
