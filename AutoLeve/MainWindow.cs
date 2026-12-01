@@ -58,12 +58,12 @@ internal sealed unsafe class MainWindow : Window
         ImGui.SetNextItemWidth(100);
         changed |= ImGui.InputInt("執行次數", ref config.MaxRuns);
         config.MaxRuns = Math.Max(0, config.MaxRuns);
-        HelpMarker("0 = 直到受理限額或遞交道具用完");
+        HelpMarker("0 = 直到受理限額或繳交道具用完");
 
         ImGui.SameLine(0, 24);
         ImGui.SetNextItemWidth(160);
         changed |= ImGui.SliderInt("動作等待 (ms)", ref config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
-        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。\nTextAdvance 開著自動遞交時，遞交視窗至少等 1000 ms。");
+        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。\nTextAdvance 開著自動繳交時，繳交視窗至少等 1000 ms。");
 
         if (changed) config.Save();
         ImGui.Separator();
@@ -133,7 +133,7 @@ internal sealed unsafe class MainWindow : Window
 
         if (leves.Count == 0)
         {
-            ImGui.TextColored(ImGuiColors.DalamudGrey, "這個區域沒有可遞交的製作或漁師理符。");
+            ImGui.TextColored(ImGuiColors.DalamudGrey, "這個區域沒有可繳交的製作或漁師理符。");
             return;
         }
 
