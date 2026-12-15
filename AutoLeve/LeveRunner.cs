@@ -47,8 +47,15 @@ internal sealed unsafe class LeveRunner : IDisposable
     // Time before AutoLeve repeats an action that did not take; a new dialog or step is answered at once.
     private const int RetryMs = 500;
 
-    // Interacting with an NPC again too soon can restart its event.
-    private const int InteractRetryMs = 1000;
+    // An interaction goes only while no event runs, so a retry cannot restart one; it repeats one the game ignored.
+    // On 2026-12-15 the first talk to the client right after the levemete's event ended did nothing
+    // (dalamud.log 21:16:13.804 free → 13.826 interact, no event) and the 1000 ms retry held the round.
+    private const int InteractRetryMs = 300;
+
+    // How long after leaving the levemete the accepted leve may take to reach the journal.
+    private const int AcceptConfirmMs = 3000;
+    private long leftLevemeteAt;
+    private bool clientInteractPending;
 
     // TextAdvance waits this many frames after the Request window is ready before it hands over (ExecRequestComplete).
     private const ulong RequestHandOverFrames = 4;
@@ -161,9 +168,12 @@ internal sealed unsafe class LeveRunner : IDisposable
             tasks.Enqueue(SelectLeveGenre, "SelectLeveGenre");
             tasks.Enqueue(AcceptLeve, "AcceptLeve");
             tasks.Enqueue(LeaveLevemete, "LeaveLevemete");
+            tasks.Enqueue(ConfirmAccepted, "ConfirmAccepted");
         }
 
         clientAttempts = 0;
+        clientInteractPending = false;
+        leftLevemeteAt = 0;
 
         tasks.Enqueue(DeliverToClient, "DeliverToClient", new TaskManagerConfiguration(timeLimitMS: 60_000));
         tasks.Enqueue(() =>
@@ -226,12 +236,19 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (QuestManager.Instance()->NumAcceptedLeveQuests >= MaxAcceptedLeves)
             return Abort($"已領取 {MaxAcceptedLeves} 個理符，請先完成或放棄一些");
 
-        if (EzThrottler.Throttle("AutoLeve.Accept", RetryMs))
-        {
-            Log($"GuildLeve: accept leve {leve!.RowId}");
-            SendLeveQuestEvent(3, leve.RowId);
-        }
-        return false;
+        // Leaving does not wait for the server to confirm, about 310 ms (dalamud.log 2026-12-15 21:16:25.101 accept →
+        // 25.413 in the journal); the accept goes out before the leave, and ConfirmAccepted checks it arrived.
+        Log($"GuildLeve: accept leve {leve!.RowId}");
+        SendLeveQuestEvent(3, leve.RowId);
+        return true;
+    }
+
+    private bool? ConfirmAccepted()
+    {
+        Status = "確認理符已領取";
+        if (IsAccepted()) return true;
+        if (leftLevemeteAt == 0) leftLevemeteAt = Environment.TickCount64;
+        return Environment.TickCount64 - leftLevemeteAt > AcceptConfirmMs ? Abort("領取理符沒有成功") : false;
     }
 
     private bool? LeaveLevemete()
@@ -276,16 +293,26 @@ internal sealed unsafe class LeveRunner : IDisposable
         Status = "向理符委託人繳交";
         var occupied = GenericHelpers.IsOccupied();
         if (!IsAccepted() && !occupied) return true;
-        if (occupied) return false;
+        if (occupied)
+        {
+            // Only an interaction that started a talk counts as an attempt; one the game ignored is just repeated.
+            if (clientInteractPending)
+            {
+                clientInteractPending = false;
+                clientAttempts++;
+            }
+            return false;
+        }
 
         if (FindNpc(config.Client!) is not { } client)
             return Abort("附近找不到理符委託人");
 
         if (!EzThrottler.Throttle("AutoLeve.InteractClient", InteractRetryMs)) return false;
-        if (++clientAttempts > MaxClientAttempts)
-            return Abort($"向委託人繳交 {MaxClientAttempts} 次都沒有完成。繳交視窗可能被其他 plugin 關掉（可調高「對話框等待」），或離委託人太遠");
+        if (clientAttempts >= MaxClientAttempts)
+            return Abort($"向委託人繳交 {MaxClientAttempts} 次都沒有完成。繳交視窗可能被其他 plugin 關掉（可調高「動作等待」），或離委託人太遠");
 
-        Log($"Client: interact, attempt {clientAttempts}");
+        Log(clientInteractPending ? "Client: interact again, the last one started no talk" : $"Client: interact, talk {clientAttempts + 1}");
+        clientInteractPending = true;
         Interact(client);
         return false;
     }
