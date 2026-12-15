@@ -292,15 +292,16 @@ internal sealed unsafe class LeveRunner : IDisposable
     {
         if (IsReady<AddonTalk>("Talk", out var talk) && Settled("Talk"))
         {
-            // The Talk window stays open across pages: a new page is clicked at once, the same page only on retry.
+            // Clicked every frame while it is up, as TextAdvance's ExecSkipTalk does: the first click on a page only
+            // finishes printing its text, and waiting the retry interval for the second cost about 520 ms per page,
+            // four pages a round (dalamud.log 2026-12-15 21:04:41.213 click → 41.730 click again).
             var text = TalkText(talk);
-            if (text != lastTalkText || EzThrottler.Check("AutoLeve.Talk"))
+            if (text != lastTalkText)
             {
-                Log(text == lastTalkText ? "Talk: click again" : "Talk: click");
+                Log("Talk: click");
                 lastTalkText = text;
-                EzThrottler.Throttle("AutoLeve.Talk", RetryMs, true);
-                new AddonMaster.Talk(talk).Click();
             }
+            new AddonMaster.Talk(talk).Click();
         }
         else
         {
