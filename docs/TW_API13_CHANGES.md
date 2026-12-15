@@ -58,9 +58,11 @@ Confirmed in game on 2026-11-27 with 0.1.0.0:
 
 - 0.1.0.1 completed rounds with YesAlready (menus, talk) and TextAdvance (request fill, hand-in, quest complete) installed. That confirms the leve accept event, the hand-over and the completion on the Taiwan client, with those plugins doing the dialog clicks.
 
+- Confirmed in game on 2026-12-15 with 0.1.3.1 at `cf97a15`, settle time 0 ms: with YesAlready and TextAdvance paused by AutoLeve, its own Talk, Request fill, hand-over, SelectYesno and JournalResult handling completed 9 rounds in a row (`dalamud.log` 21:34:04–26), each leve reaching the journal after the levemete was left. A round took 2.35–2.40 s (median 2.40 s over 8 rounds), against 2.6–3.1 s with those plugins answering the dialogs on 0.1.3.0.
+
 Pending:
 
-- With YesAlready and TextAdvance off, AutoLeve's own Talk, Request fill, hand-over and JournalResult handling completed a round on 2026-11-27 with 0.1.2.1 (`[AutoLeve] [Run]` lines 20:19:48–51); this still needs a check with the settle time at 0 ms and the other plugins paused by AutoLeve on 0.1.3.1, Daily Routines included.
+- Daily Routines being paused and restored by AutoLeve: the profile that ran the checks below has no Daily Routines installed.
 - `QuestManager.NumLeveAllowances` matches the in-game allowance count.
 - The `AgentLeveQuest` event `(3, leveId)` accepts the selected leve from the GuildLeve window.
 - The `ContextIconMenu` callback fills the Request slot, and the hand-over completes.
