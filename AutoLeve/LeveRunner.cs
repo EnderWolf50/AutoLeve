@@ -246,7 +246,9 @@ internal sealed unsafe class LeveRunner : IDisposable
 
         if (IsReady<AddonSelectString>("SelectString", out var menu))
         {
-            if (!Settled("SelectString")) return false;
+            // Leaving is AutoLeve's own step, not a dialog another plugin answers, so it skips the settle time:
+            // on 2026-12-15 that wait was the only deliberate delay in a 2.6 s round (dalamud.log 20:49:49.560 accept
+            // → 49.896 cancel).
             var cancel = LeveData.AddonText(LeveData.AddonCancel);
             if (cancel.Length == 0) return Abort("讀不到「取消」的選項文字");
             var entries = new AddonMaster.SelectString(menu).Entries;
