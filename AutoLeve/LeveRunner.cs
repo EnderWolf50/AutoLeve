@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin.Ipc.Exceptions;
@@ -132,6 +133,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         }
 
         TrackAddons();
+        TraceState();
         HandleDialogs();
     }
 
@@ -430,6 +432,28 @@ internal sealed unsafe class LeveRunner : IDisposable
                 Log($"Request: opened, TextAdvance handles requests: {textAdvanceFillsRequests}");
             }
         }
+    }
+
+    private string? lastTrace;
+
+    /// <summary>
+    /// Logs the levemete-side state whenever it changes, to time each part of a round: the GuildLeve window
+    /// appearing and becoming ready, the leve reaching the journal, the menu returning, and the event ending.
+    /// </summary>
+    private void TraceState()
+    {
+        static string Addon(string name)
+            => !GenericHelpers.TryGetAddonByName<AtkUnitBase>(name, out var a) ? "-"
+               : GenericHelpers.IsAddonReady(a) ? "ready"
+               : a->IsVisible ? "visible" : "loaded";
+
+        var agent = AgentModule.Instance()->GetAgentByInternalId(AgentId.LeveQuest)->IsAgentActive();
+        var trace = $"GuildLeve={Addon("GuildLeve")} SelectString={Addon("SelectString")} agentLeveQuest={agent} "
+                    + $"accepted={IsAccepted()} occupied={GenericHelpers.IsOccupied()} "
+                    + $"inEvent={Svc.Condition[ConditionFlag.OccupiedInEvent]} inQuestEvent={Svc.Condition[ConditionFlag.OccupiedInQuestEvent]}";
+        if (trace == lastTrace) return;
+        lastTrace = trace;
+        Log($"State: {trace}");
     }
 
     /// <summary>True once the dialog has been ready for the configured settle time.</summary>
