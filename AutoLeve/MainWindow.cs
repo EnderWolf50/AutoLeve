@@ -63,7 +63,7 @@ internal sealed unsafe class MainWindow : Window
         ImGui.SameLine(0, 24);
         ImGui.SetNextItemWidth(160);
         changed |= ImGui.SliderInt("動作等待 (ms)", ref config.SettleMs, Configuration.MinSettleMs, Configuration.MaxSettleMs);
-        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 等 plugin 先處理。\n沒有裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。\nTextAdvance 開著自動繳交時，繳交視窗至少等 1000 ms。");
+        HelpMarker("對話框出現後，等這麼久才由 AutoLeve 處理，讓其他會處理對話的 plugin 先處理。\nYesAlready、TextAdvance 和 Daily Routines 在執行期間已經暫停，通常調到 0 即可；和其他 plugin 搶著點而出錯時調高。");
 
         if (changed) config.Save();
         ImGui.Separator();

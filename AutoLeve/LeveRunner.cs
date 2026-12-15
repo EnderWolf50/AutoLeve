@@ -34,6 +34,7 @@ internal sealed unsafe class LeveRunner : IDisposable
 
     private readonly Configuration config;
     private readonly TaskManager tasks = new(new TaskManagerConfiguration(timeLimitMS: 30_000, abortOnTimeout: true, showDebug: false));
+    private readonly OtherPluginPause otherPlugins = new();
 
     private LeveEntry? leve;
     private string? abortReason;
@@ -76,6 +77,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     {
         Svc.Framework.Update -= OnUpdate;
         tasks.Dispose();
+        otherPlugins.Dispose();
     }
 
     /// <summary>Why a run cannot start now, or null when it can.</summary>
@@ -104,6 +106,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         requestSlot = 0;
         abortReason = null;
         running = true;
+        otherPlugins.Pause();
         EnqueueRound();
     }
 
@@ -112,6 +115,7 @@ internal sealed unsafe class LeveRunner : IDisposable
         if (!running) return;
         running = false;
         tasks.Abort();
+        otherPlugins.Resume();
         Status = reason;
         Notify(reason);
     }
@@ -246,9 +250,7 @@ internal sealed unsafe class LeveRunner : IDisposable
 
         if (IsReady<AddonSelectString>("SelectString", out var menu))
         {
-            // Leaving is AutoLeve's own step, not a dialog another plugin answers, so it skips the settle time:
-            // on 2026-12-15 that wait was the only deliberate delay in a 2.6 s round (dalamud.log 20:49:49.560 accept
-            // → 49.896 cancel).
+            // Leaving is AutoLeve's own step, not a dialog another plugin answers, so it skips the settle time.
             var cancel = LeveData.AddonText(LeveData.AddonCancel);
             if (cancel.Length == 0) return Abort("讀不到「取消」的選項文字");
             var entries = new AddonMaster.SelectString(menu).Entries;
@@ -423,7 +425,7 @@ internal sealed unsafe class LeveRunner : IDisposable
             else if (firstSeen.TryAdd(name, now) && name == "Request")
             {
                 requestReadyFrame = Svc.PluginInterface.UiBuilder.FrameCount;
-                textAdvanceFillsRequests = TextAdvanceFillsRequests();
+                textAdvanceFillsRequests = !otherPlugins.IsPaused && TextAdvanceFillsRequests();
                 Log($"Request: opened, TextAdvance handles requests: {textAdvanceFillsRequests}");
             }
         }

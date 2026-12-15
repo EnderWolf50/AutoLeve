@@ -12,14 +12,14 @@
 4. 從清單選一張理符。清單只列出目前區域發行、需要交貨的理符（八種生產職與漁師），會標出交貨道具和持有數量。
 5. 需要的話調整「執行次數」（0 表示直到受理限額或交貨道具用完），然後按「開始」。`/autoleve stop` 或視窗裡的「停止」隨時中止；切換區域也會自動停止。
 
-執行期間，AutoLeve 會自動點過對話（Talk）、對所有確認框（SelectYesno）按「是」、填入並交出 Request 視窗的道具、按下任務完成（JournalResult）。有重複交貨的理符，背包還夠一份時選「繼續交貨」，不夠就選「結束任務」。
+執行期間，AutoLeve 會暫停 YesAlready、TextAdvance，以及 Daily Routines 的「自動跳過對話」「自動提交物品」「自動完成任務」類模組（AutoTalkSkip、AutoRequestItemSubmit、AutoQuestComplete，只暫停已開啟的），停止後恢復，不會改動它們的設定。AutoLeve 會自動點過對話（Talk）、對所有確認框（SelectYesno）按「是」、填入並交出 Request 視窗的道具、按下任務完成（JournalResult）。有重複交貨的理符，背包還夠一份時選「繼續交貨」，不夠就選「結束任務」。
 
 ## 設定
 
 開始按鈕上方一行：
 
 - **執行次數**：做滿這個次數就停。0 表示直到受理限額或交貨道具用完。
-- **動作等待**（預設 300 ms，0–2000）：對話框出現後等這麼久才由 AutoLeve 處理，讓 YesAlready、TextAdvance 這類 plugin 先處理。沒裝這類 plugin 可以調到 0；和它們搶著點而出錯時調高。TextAdvance 開著自動填寫或交出交貨道具時，交貨視窗至少等 1000 ms，避免兩邊同時填寫把視窗關掉。
+- **動作等待**（預設 300 ms，0–2000）：對話框出現後等這麼久才由 AutoLeve 處理，讓其他會處理對話的 plugin 先處理。YesAlready、TextAdvance 和 Daily Routines 在執行期間已經暫停，通常調到 0 即可；和其他 plugin 搶著點而出錯時調高。
 
 對話換頁、選單出現、道具選單出現這類新步驟都立即處理；同一個動作沒生效時，隔 500 ms 再試，與 NPC 互動則隔 1000 ms。
 
