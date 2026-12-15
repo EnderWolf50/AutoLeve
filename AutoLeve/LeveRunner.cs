@@ -466,6 +466,7 @@ internal sealed unsafe class LeveRunner : IDisposable
     /// <summary>
     /// Logs the levemete-side state whenever it changes, to time each part of a round: the GuildLeve window
     /// appearing and becoming ready, the leve reaching the journal, the menu returning, and the event ending.
+    /// At Debug level, since it logs about 15 lines a round: raise Dalamud's log level to Debug to see it.
     /// </summary>
     private void TraceState()
     {
@@ -480,7 +481,7 @@ internal sealed unsafe class LeveRunner : IDisposable
                     + $"inEvent={Svc.Condition[ConditionFlag.OccupiedInEvent]} inQuestEvent={Svc.Condition[ConditionFlag.OccupiedInQuestEvent]}";
         if (trace == lastTrace) return;
         lastTrace = trace;
-        Log($"State: {trace}");
+        Svc.Log.Debug($"[Run] State: {trace}");
     }
 
     /// <summary>True once the dialog has been ready for the configured settle time.</summary>
